@@ -48,6 +48,13 @@
     },
     "button": {
       "restart": { "name": "Restart" }
+    },
+    "binary_sensor": {
+      "ring": { "name": "Ring" },
+      "motion": { "name": "Motion" }
+    },
+    "image": {
+      "last_visitor": { "name": "Last visitor snapshot" }
     }
   },
   "exceptions": {

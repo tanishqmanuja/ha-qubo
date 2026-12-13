@@ -6,6 +6,9 @@ from typing import Final
 
 DOMAIN: Final = "qubo"
 
+# Dispatcher signal carrying classified MQTT push events for one config entry.
+SIGNAL_EVENT: Final = "qubo_event_{entry_id}"
+
 CONF_DEVICE_NAME: Final = "device_name"
 CONF_MOBILE_DEVICE_ID: Final = "mobile_device_id"
 CONF_LOGIN_DEVICE_ID: Final = "login_device_id"

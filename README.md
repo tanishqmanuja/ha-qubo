@@ -66,6 +66,9 @@ Two device ids are involved and they are deliberately kept apart:
 | `lock.smart_door_lock` | Lock |
 | `sensor.smart_door_lock_battery` | Sensor |
 | `camera.video_doorbell_pro` | Camera |
+| `binary_sensor.<doorbell>_ring` | Binary sensor |
+| `binary_sensor.<doorbell>_motion` | Binary sensor |
+| `image.<doorbell>_last_visitor_snapshot` | Image |
 | `sensor.<doorbell>_last_doorbell_event` | Sensor |
 | `switch.<doorbell>_do_not_disturb` | Switch |
 | `switch.<doorbell>_chime_bell` | Switch |
@@ -87,9 +90,16 @@ above if you named your devices differently.
 - **Battery** — lock battery percentage.
 - **Camera** — live stream, plus wifi signal, wifi SSID, LAN IP, night mode,
   privacy mode and SD card status/free space as state attributes.
-- **Last doorbell event** — when the doorbell last rang. Attributes carry the
+- **Last doorbell event** - when the doorbell last rang. Attributes carry the
   retained event count, last call status, and whether a recording and snapshot
   exist. The cloud keeps a rolling window (30 events observed).
+- **Ring** - turns on the moment the doorbell button is pressed (pushed over
+  MQTT, not polled) and off when the call goes idle.
+- **Motion** - pulses when the doorbell reports a motion/person recording
+  trigger. This follows the recording triggers you enable in the Qubo app;
+  with them off, it stays quiet.
+- **Last visitor snapshot** - the still the cloud publishes a few seconds after
+  a ring, without opening a live stream. Open it in the UI to see your visitor.
 
 ### Switches and button
 
@@ -128,12 +138,13 @@ attributes come from the older v1 shadow that carries no timestamp.
   leaves your LAN. For local video, see
   [docs/go2rtc.md](docs/go2rtc.md) — after a short handshake through the cloud,
   the doorbell streams straight to your machine and the media never leaves it.
-- **No motion or person detection.** Qubo exposes no motion or person state for
-  this hardware on any reachable interface, so no such entity is created rather
-  than one that would read `unknown` forever. The device shadow, MQTT, the
-  `ooi-events` endpoint, `facesDetected` and the ROI manager were all checked.
-  Motion and person are still selectable as *recording triggers* in the Qubo
-  app; they are simply not readable back as state.
+- **Motion and person depend on the app's recording triggers.** The shadow
+  exposes no motion/person state, but the doorbell announces recording triggers
+  over MQTT (`cause=DOORBELL_PRESSED` on a ring - verified live - and
+  `MOTION_DETECTED` / `PERSON_DETECTED` when those triggers are enabled in the
+  Qubo app). The motion binary sensor follows those causes, so with motion
+  recording off in the app it simply never fires. A sensor that reads `off`
+  forever because a setting is off beats one that guesses.
 - **No remote locking**, for the reason given above.
 - **The lock does not report instantly.** It reports within tens of seconds
   when the in-home gateway has had recent contact with it. After an unlock the
@@ -148,7 +159,7 @@ This integration would not exist without
 Qubo REST API and is what makes an integration like this possible at all:
 authentication and token refresh, device discovery, typed device objects, the
 shadow model and the command envelopes. Every request this integration sends is
-built from its routes and models, and it is pinned to `qubopy==0.2.0`.
+built from its routes and models, and it is pinned to `qubopy[mqtt]==0.3.6`.
 
 Several fixes here came out of reporting real problems against the live API, and
 the maintainer took them back the same day — writers using `POST` where the
@@ -159,7 +170,7 @@ identifiers a session actually needs. If you maintain a library and someone
 shows up with packet captures and a reproducible test, this is what good
 open-source maintenance looks like.
 
-The integration is pinned to `qubopy==0.2.0`, which covers the response shape
+The integration is pinned to `qubopy==0.3.6`, which covers the response shape
 of every request it sends. `api.py` is the only module that still reaches past
 the library, and it does so for two narrow reasons:
 
@@ -189,15 +200,22 @@ Two `qubopy` behaviours are worth knowing about:
   [docs/qubo_p2p_client.py](docs/qubo_p2p_client.py)'s job, which does the
   handshake and feeds ffmpeg.
 
+Real-time events arrive over Qubo's MQTT broker via `QuboMqttListener` (the
+`[mqtt]` extra). That listener is deliberately **non-fatal**: polling is the
+backbone, and if the push subscription cannot be established the integration
+logs once and carries on exactly as before. The raw event stream is reduced
+to ring/motion/snapshot signals by the pure classifier in `events.py` -
+snapshot URLs are downloaded but never logged.
+
 ### Upgrading
 
 The requirement is pinned, so Home Assistant installs the right version on a fresh
 setup. An **existing** install does not reinstall dependencies when files are
-copied over `custom_components/` — install it manually before restarting Home
+copied over `custom_components/` - install it manually before restarting Home
 Assistant:
 
 ```sh
-docker exec homeassistant pip install qubopy==0.2.0
+docker exec homeassistant pip install "qubopy[mqtt]==0.3.6"
 ```
 
 ## 🧪 Tests
@@ -214,16 +232,18 @@ or individually:
 ```
 python tests/test_shadow.py
 python tests/test_writes.py
+python tests/test_events.py
 ```
 
 `test_shadow.py` pins the interpretation of the device's lock-state strings,
 which is the one place a wrong answer means a door reads open when it is shut.
 `test_writes.py` pins the exact request bodies sent to the cloud, since the
 command body nests `instanceId` inside the command while the attribute-write
-body has it at the top level — mixing them up earns a rejected write. It also
-stubs `request()` the way 0.2.0 behaves, because the integration relies on the
+body has it at the top level - mixing them up earns a rejected write. It also
+stubs `request()` the way 0.3.6 behaves, because the integration relies on the
 library to accept the plain-text `SUCCESS` reply and to map 401/403 onto an auth
-error.
+error. `test_events.py` pins the MQTT ring sequence (start, snapshot, idle)
+captured from a real doorbell.
 
 ## ⭐ Show Your Support
 

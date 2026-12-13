@@ -17,8 +17,9 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
-from qubopy import QuboAuth, QuboClient
+from qubopy import QuboAuth, QuboClient, QuboMqttListener
 from qubopy.devices import QuboDevice
 from qubopy.exceptions import QuboAuthError, QuboConnectionError
 
@@ -33,14 +34,18 @@ from .const import (
     DEFAULT_DEVICE_NAME,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
+    SIGNAL_EVENT,
 )
+from .events import classify_mqtt_event
 
 _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS: list[Platform] = [
     Platform.LOCK,
     Platform.SENSOR,
+    Platform.BINARY_SENSOR,
     Platform.CAMERA,
+    Platform.IMAGE,
     Platform.SWITCH,
     Platform.BUTTON,
 ]
@@ -160,6 +165,7 @@ class QuboRuntime:
         coordinator: QuboCoordinator,
         stream_user_app_id: str | None,
         configured_options: dict,
+        entry_id: str = "",
     ) -> None:
         self.auth = auth
         self.client = client
@@ -167,6 +173,8 @@ class QuboRuntime:
         self.api = QuboApi(client)
         self.stream_user_app_id = stream_user_app_id
         self.configured_options = dict(configured_options)
+        self.entry_id = entry_id
+        self.mqtt_listener: QuboMqttListener | None = None
 
     @property
     def devices(self) -> dict[str, QuboDevice]:
@@ -174,7 +182,13 @@ class QuboRuntime:
         return self.coordinator.devices
 
     async def async_close(self) -> None:
-        """Release the client."""
+        """Stop the push listener, then release the client."""
+        if self.mqtt_listener is not None:
+            try:
+                await self.mqtt_listener.stop()
+            except Exception as err:  # noqa: BLE001 - unload must not fail on this
+                _LOGGER.debug("Qubo MQTT listener stop failed: %s", err)
+            self.mqtt_listener = None
         await self.client.close()
 
 
@@ -220,7 +234,77 @@ async def _async_build_runtime(
         )
 
     coordinator = QuboCoordinator(hass, entry, client, hardware)
-    return QuboRuntime(auth, client, coordinator, stream_id, entry.options)
+    return QuboRuntime(
+        auth, client, coordinator, stream_id, entry.options, entry_id=entry.entry_id
+    )
+
+
+async def _async_start_mqtt_listener(
+    hass: HomeAssistant, entry: ConfigEntry, runtime: QuboRuntime
+) -> None:
+    """Subscribe to Qubo's MQTT push events, without letting it fail setup.
+
+    Push is an enhancement over the poll backbone (ring/motion/snapshot
+    timeliness), never a requirement for it: if the broker or subscription
+    cannot be reached, log once and carry on polling.
+    """
+    units = sorted({d.unit_id for d in runtime.devices.values() if d.unit_id})
+    if not units:
+        _LOGGER.debug("Qubo has no unit to subscribe to for push events")
+        return
+    names = {d.device_id: d.name for d in runtime.devices.values()}
+    signal = SIGNAL_EVENT.format(entry_id=entry.entry_id)
+
+    def _on_event(ev: object) -> None:
+        """Classify one push event and fan it out to the push entities."""
+        classified = classify_mqtt_event(
+            str(getattr(ev, "device_uuid", "") or ""),
+            getattr(ev, "service", None),
+            getattr(ev, "event_name", None),
+            getattr(ev, "parameters", None),
+        )
+        if classified is None:
+            return
+        _LOGGER.info(
+            "Qubo %s: %s",
+            names.get(classified.device_uuid, classified.device_uuid),
+            classified.kind.replace("_", " "),
+        )
+        payload = {
+            "device_uuid": classified.device_uuid,
+            "kind": classified.kind,
+            "cause": classified.cause or None,
+            "transaction_uuid": classified.transaction_uuid or None,
+            "snapshot_url": classified.snapshot_url,
+            "at_ms": classified.at_ms,
+        }
+        # The listener may call us off the event loop thread.
+        hass.loop.call_soon_threadsafe(async_dispatcher_send, hass, signal, payload)
+
+    async def _on_auth_failure() -> None:
+        """Re-login when the push session is rejected; the listener retries."""
+        try:
+            await _async_login(runtime.auth, entry)
+            _persist_tokens(hass, entry, runtime.auth)
+            _LOGGER.info("Qubo push session re-authenticated")
+        except Exception as err:  # noqa: BLE001 - listener keeps retrying
+            _LOGGER.warning("Qubo push re-login failed: %s", err)
+
+    listener = QuboMqttListener(
+        runtime.client, unit_uuids=units, on_auth_failure=_on_auth_failure
+    )
+    listener.add_event_listener(_on_event)
+    try:
+        await listener.start()
+        subscribed = await listener.wait_subscribed(timeout=10)
+    except Exception as err:  # noqa: BLE001 - push must never gate the entry
+        _LOGGER.warning("Qubo MQTT push unavailable, continuing with polling: %s", err)
+        return
+    runtime.mqtt_listener = listener
+    if subscribed:
+        _LOGGER.info("Qubo MQTT push subscribed for %d unit(s)", len(units))
+    else:
+        _LOGGER.warning("Qubo MQTT push did not confirm a subscription; polling continues")
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -239,6 +323,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         _LOGGER.warning("Qubo camera attribute poll failed; continuing")
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = runtime
+    await _async_start_mqtt_listener(hass, entry, runtime)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     return True

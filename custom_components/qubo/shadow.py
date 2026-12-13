@@ -30,6 +30,7 @@ class DoorbellEvent(NamedTuple):
     call_status: str
     is_recorded: bool
     has_snapshot: bool
+    snapshot_url: str | None = None
 
 
 def _ms(value: object) -> int:
@@ -58,6 +59,14 @@ def parse_vms_events(payload: object) -> list[DoorbellEvent]:
         created = _ms(item.get("createdTimestamp"))
         if not uuid or not created:
             continue
+        snapshot = item.get("snapshot")
+        snapshot_url = None
+        if isinstance(snapshot, dict):
+            for key in ("downloadURL", "downloadUrl"):
+                url = snapshot.get(key)
+                if isinstance(url, str) and url.startswith(("http://", "https://")):
+                    snapshot_url = url
+                    break
         events.append(
             DoorbellEvent(
                 transaction_uuid=str(uuid),
@@ -65,7 +74,8 @@ def parse_vms_events(payload: object) -> list[DoorbellEvent]:
                 closed=_ms(item.get("closedTimestamp")),
                 call_status=str(item.get("callStatus") or ""),
                 is_recorded=bool(item.get("isRecorded")),
-                has_snapshot=bool(item.get("snapshot")),
+                has_snapshot=bool(snapshot),
+                snapshot_url=snapshot_url,
             )
         )
     events.sort(key=lambda event: event.created, reverse=True)

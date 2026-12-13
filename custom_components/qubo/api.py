@@ -88,9 +88,9 @@ class QuboApi:
     ) -> list[DoorbellEvent]:
         """Return doorbell events for one video device, newest first.
 
-        This is the cloud video service, not the device shadow. It is the only
-        doorbell activity the cloud exposes to this integration, and it carries
-        no motion or person classification - only that the doorbell rang.
+        This is the cloud video service, not the device shadow. It carries no
+        motion or person classification - only that the doorbell rang. Real-time
+        ring/motion signals arrive separately over MQTT (see :mod:`.events`).
         """
         path = f"/vms/api/v1/sp/{self.sp_id}/units/{unit_uuid}/devices/{device_uuid}"
         try:
