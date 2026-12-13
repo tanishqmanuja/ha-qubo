@@ -98,7 +98,7 @@ preload:
 
 streams:
   qubo_doorbell:
-    - exec:sh -c "QDEVICE=<doorbell-uuid> QUNIT=<unit-uuid> QMOB=<phone-uuid> QADVERT=<host-lan-ip> QPORT=49700 QQUALITY=high QDUR=86400 QSTORE=/ha-storage/core.config_entries python3 /config/qubo_p2p_client.py - 49700 2>>/config/qubo_err.log | ffmpeg -hide_banner -loglevel error -f h264 -i pipe:0 -c copy -f rtsp {output}"#starttimeout=45
+    - exec:sh -c "QDEVICE=<doorbell-uuid> QUNIT=<unit-uuid> QMOB=<phone-uuid> QADVERT=<host-lan-ip> QPORT=49700 QQUALITY=high QDUR=86400 QSTALLTIMEOUT=6 QSTORE=/ha-storage/core.config_entries python3 /config/qubo_p2p_client.py - 49700 2>>/config/qubo_err.log | ffmpeg -hide_banner -loglevel error -f h264 -i pipe:0 -c copy -f rtsp {output}"#starttimeout=45
 
 webrtc:
   candidates:
@@ -131,7 +131,7 @@ needing a change:
 | Variable | Default | What it does |
 | --- | --- | --- |
 | `QMEDIATIMEOUT` | 30 | Give up if no media arrives within this many seconds |
-| `QSTALLTIMEOUT` | 120 | Give up if a working session goes this many seconds without media |
+| `QSTALLTIMEOUT` | 120 | Give up if a working session goes this many seconds without media. The documented setup sets 6: the doorbell pauses frames when nothing is happening, and a fresh session makes it send again, while go2rtc's producer would otherwise time out and drop every viewer. |
 
 Both exist so a session the doorbell never joins cannot outlive the process
 that started it. Without them the client waits out the whole of `QDUR` — 24

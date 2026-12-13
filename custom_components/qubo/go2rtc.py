@@ -64,6 +64,25 @@ def discover_stream(
     return None
 
 
+def stream_is_publishing(streams_payload: Any, stream: str) -> bool:
+    """True when go2rtc already has media flowing for this stream.
+
+    An idle producer entry carries only its ``url``; a publishing one also
+    carries ``medias``/``sdp``. Opening an RTSP session against a stream that
+    is not publishing yet makes HA's stream worker fail with "invalid data",
+    so callers warm first and check this.
+    """
+    if not isinstance(streams_payload, dict):
+        return False
+    obj = streams_payload.get(stream)
+    if not isinstance(obj, dict):
+        return False
+    for prod in obj.get("producers") or []:
+        if isinstance(prod, dict) and ("medias" in prod or "sdp" in prod):
+            return True
+    return False
+
+
 def local_stream_url(base_url: str, stream: str, streams_payload: Any) -> str | None:
     """Return the local RTSP URL if go2rtc knows this stream, else None.
 
@@ -148,17 +167,3 @@ async def async_resolve_stream(
     """Resolve the go2rtc stream name for a doorbell (see discover_stream)."""
     payload = await async_fetch_streams(session, base_url)
     return discover_stream(payload, device_uuid=device_uuid, configured=configured)
-
-
-async def async_local_stream_url_for_device(
-    session: aiohttp.ClientSession,
-    base_url: str,
-    configured: str = "",
-    device_uuid: str = "",
-) -> str | None:
-    """Local RTSP URL for whichever stream go2rtc runs for this doorbell."""
-    payload = await async_fetch_streams(session, base_url)
-    stream = discover_stream(payload, device_uuid=device_uuid, configured=configured)
-    if stream is None:
-        return None
-    return local_stream_url(base_url, stream, payload)

@@ -100,6 +100,15 @@ def test_discover_stream_falls_back_to_configured_name() -> None:
     assert go2rtc.discover_stream(None) is None
 
 
+def test_stream_is_publishing_distinguishes_idle_producers() -> None:
+    idle = {"s": {"producers": [{"url": "exec:python3 /qubo_client.py"}]}}
+    live = {"s": {"producers": [{"url": "exec:python3 /qubo_client.py", "medias": []}]}}
+    assert go2rtc.stream_is_publishing(idle, "s") is False
+    assert go2rtc.stream_is_publishing(live, "s") is True
+    assert go2rtc.stream_is_publishing({}, "s") is False
+    assert go2rtc.stream_is_publishing(None, "s") is False
+
+
 def test_local_stream_url_requires_a_known_stream() -> None:
     payload = {"qubo_doorbell": {"producers": [{}]}}
     assert (
