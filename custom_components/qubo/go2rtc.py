@@ -83,6 +83,29 @@ def stream_is_publishing(streams_payload: Any, stream: str) -> bool:
     return False
 
 
+def producer_rtsp_url(streams_payload: Any, stream: str) -> str | None:
+    """Return the producer's own RTSP URL when go2rtc is pulling this stream.
+
+    When go2rtc's source for the stream is itself an RTSP URL (for example a
+    MediaMTX publishing the doorbell), streaming from that URL directly is
+    more robust than via go2rtc: MediaMTX holds reader sessions across
+    publisher restarts, go2rtc's exec producer does not.
+    """
+    if not isinstance(streams_payload, dict):
+        return None
+    obj = streams_payload.get(stream)
+    if not isinstance(obj, dict):
+        return None
+    for prod in obj.get("producers") or []:
+        if not isinstance(prod, dict):
+            continue
+        for key in ("source", "url"):
+            value = prod.get(key)
+            if isinstance(value, str) and value.startswith("rtsp://"):
+                return value
+    return None
+
+
 def local_stream_url(base_url: str, stream: str, streams_payload: Any) -> str | None:
     """Return the local RTSP URL if go2rtc knows this stream, else None.
 

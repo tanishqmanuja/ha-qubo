@@ -109,6 +109,25 @@ def test_stream_is_publishing_distinguishes_idle_producers() -> None:
     assert go2rtc.stream_is_publishing(None, "s") is False
 
 
+def test_producer_rtsp_url_passthrough() -> None:
+    # go2rtc pulling from MediaMTX: the producer source is the RTSP URL to use.
+    payload = {
+        "qubo_doorbell": {
+            "producers": [{"source": "rtsp://172.16.0.1:8556/qubo_doorbell"}]
+        }
+    }
+    assert (
+        go2rtc.producer_rtsp_url(payload, "qubo_doorbell")
+        == "rtsp://172.16.0.1:8556/qubo_doorbell"
+    )
+    # An exec producer has no RTSP URL to pass through.
+    exec_payload = {
+        "qubo_doorbell": {"producers": [{"url": "exec:python3 /config/qubo_client.py"}]}
+    }
+    assert go2rtc.producer_rtsp_url(exec_payload, "qubo_doorbell") is None
+    assert go2rtc.producer_rtsp_url({}, "qubo_doorbell") is None
+
+
 def test_local_stream_url_requires_a_known_stream() -> None:
     payload = {"qubo_doorbell": {"producers": [{}]}}
     assert (

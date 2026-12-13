@@ -25,6 +25,7 @@ from .go2rtc import (
     async_fetch_streams,
     discover_stream,
     local_stream_url,
+    producer_rtsp_url,
     stream_is_publishing,
 )
 
@@ -115,6 +116,9 @@ class QuboCameraEntity(CoordinatorEntity[QuboCoordinator], Camera):
                         )
                     except TimeoutError:
                         pass
+                upstream = producer_rtsp_url(payload, stream)
+                if upstream:
+                    return upstream
                 return local_stream_url(go2rtc_url, stream, payload)
 
         try:

@@ -139,6 +139,74 @@ hours with the setting above — holding the UDP port and answering the
 doorbell's checks long after go2rtc abandoned it, which makes the next session
 fail as well.
 
+## Multi-viewer: front it with MediaMTX (recommended)
+
+With the exec source above, go2rtc is both the P2P client host and the RTSP
+server. That works for one viewer, but the doorbell pauses frames whenever
+nothing is happening, every pause restarts the producer session, and each
+restart resets timestamps/SDP — Home Assistant's stream worker wedges on
+that (permanent stuck frame) and HLS clients fall behind live edge and
+never catch up.
+
+[MediaMTX](https://github.com/bluenviron/mediamtx) in front of the doorbell
+fixes the shape of the problem: it holds reader sessions attached across
+publisher restarts and resumes feeding them when the publisher returns, and
+the ffmpeg publisher's SDP (with SPS/PPS) is what HA's PyAV worker wants.
+Verified live with HA and a second viewer attached simultaneously: brief
+reconnects on doorbell pauses, but no permanent stuck frame. A second HLS
+client still trails the first by a few seconds — that is segment buffering,
+inherent to HLS; WebRTC clients sit at live edge.
+
+The stock MediaMTX image has no python/ffmpeg for `runOnDemand`, so build a
+small derivative:
+
+```dockerfile
+FROM bluenviron/mediamtx:latest AS mediamtx
+FROM python:3.12-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg ca-certificates \
+    && rm -rf /var/lib/apt/lists/* && pip install --no-cache-dir cryptography
+COPY --from=mediamtx /mediamtx /usr/local/bin/mediamtx
+ENTRYPOINT ["/usr/local/bin/mediamtx"]
+CMD ["/mediamtx.yml"]
+```
+
+`mediamtx.yml` — publish the P2P client into MediaMTX on demand. Bind RTSP
+to an address your go2rtc and HA containers can reach but your LAN cannot
+(the docker bridge gateway worked here), and pick a UDP port for the client
+that no published port already holds:
+
+```yaml
+api: no
+rtspAddress: 172.16.0.1:8556   # adjust to your setup
+hls: no
+webrtc: no
+rtmp: no
+srt: no
+paths:
+  qubo_doorbell:
+    runOnDemand: >-
+      sh -c "QADVERT=<host-lan-ip> QPORT=49701 QQUALITY=high QDUR=86400 QSTALLTIMEOUT=6 QSTORE=/ha-storage/core.config_entries python3 /config/qubo_p2p_client.py - 49701 2>>/config/qubo_err.log | ffmpeg -hide_banner -loglevel error -f h264 -i pipe:0 -c copy -f rtsp rtsp://172.16.0.1:8556/qubo_doorbell"
+    runOnDemandRestart: yes
+    runOnDemandStartTimeout: 45s
+    runOnDemandCloseAfter: 10s
+```
+
+Run it on the host network (the client must bind its UDP port where the
+doorbell can reach it) with the go2rtc config directory and HA storage
+mounted like go2rtc's own mounts, then point go2rtc at it instead of the
+exec source:
+
+```yaml
+streams:
+  qubo_doorbell:
+    - rtsp://172.16.0.1:8556/qubo_doorbell
+```
+
+HA's camera entity notices the producer source is an RTSP URL and streams
+from MediaMTX directly; go2rtc (and anything else consuming it) keeps
+working unchanged, and go2rtc's preload still triggers MediaMTX's
+on-demand publisher.
+
 ## Driving it from Home Assistant
 
 The integration can warm this stream for you - no automation, and no
