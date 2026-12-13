@@ -21,6 +21,8 @@ from qubopy.exceptions import QuboAuthError, QuboCommandError, QuboConnectionErr
 from .const import (
     CONF_ACCESS_TOKEN,
     CONF_DEVICE_NAME,
+    CONF_GO2RTC_STREAM,
+    CONF_GO2RTC_URL,
     CONF_REFRESH_TOKEN,
     CONF_USER_UUID,
     DEFAULT_DEVICE_NAME,
@@ -105,13 +107,16 @@ class QuboConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class QuboOptionsFlow(OptionsFlow):
-    """Change the label this integration identifies itself with."""
+    """Change the login label and the optional local go2rtc settings."""
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Manage the Qubo login label."""
-        current = self.config_entry.options.get(CONF_DEVICE_NAME, DEFAULT_DEVICE_NAME)
+        """Manage the Qubo login label and local video settings."""
+        options = self.config_entry.options
+        current = options.get(CONF_DEVICE_NAME, DEFAULT_DEVICE_NAME)
+        current_go2rtc_url = options.get(CONF_GO2RTC_URL, "")
+        current_go2rtc_stream = options.get(CONF_GO2RTC_STREAM, "")
         if user_input is not None:
             device_name = user_input[CONF_DEVICE_NAME].strip() or DEFAULT_DEVICE_NAME
             if device_name != current:
@@ -127,12 +132,25 @@ class QuboOptionsFlow(OptionsFlow):
                     self.config_entry, data=data
                 )
             return self.async_create_entry(
-                title="", data={CONF_DEVICE_NAME: device_name}
+                title="",
+                data={
+                    CONF_DEVICE_NAME: device_name,
+                    CONF_GO2RTC_URL: str(user_input.get(CONF_GO2RTC_URL) or "").strip(),
+                    CONF_GO2RTC_STREAM: str(
+                        user_input.get(CONF_GO2RTC_STREAM) or ""
+                    ).strip(),
+                },
             )
 
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema(
-                {vol.Required(CONF_DEVICE_NAME, default=current): str}
+                {
+                    vol.Required(CONF_DEVICE_NAME, default=current): str,
+                    vol.Optional(CONF_GO2RTC_URL, default=current_go2rtc_url): str,
+                    vol.Optional(
+                        CONF_GO2RTC_STREAM, default=current_go2rtc_stream
+                    ): str,
+                }
             ),
         )

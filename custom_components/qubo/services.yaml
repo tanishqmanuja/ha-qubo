@@ -1,0 +1,38 @@
+preload_stream:
+  name: Warm the local go2rtc stream
+  description: >-
+    Ask the configured local go2rtc to start the doorbell producer now, so a
+    viewer opens it instantly. Called automatically on ring/motion; call it
+    from any automation (for example your own motion sensor) to warm on any
+    other trigger.
+  fields:
+    stream:
+      name: Stream
+      description: go2rtc stream name (defaults to the configured stream)
+      required: false
+      selector:
+        text:
+    go2rtc_url:
+      name: go2rtc URL
+      description: Overrides the configured go2rtc URL for this call
+      required: false
+      selector:
+        text:
+
+release_stream:
+  name: Release the local go2rtc stream
+  description: >-
+    Release the go2rtc preload so the doorbell encoder can stand down.
+  fields:
+    stream:
+      name: Stream
+      description: go2rtc stream name (defaults to the configured stream)
+      required: false
+      selector:
+        text:
+    go2rtc_url:
+      name: go2rtc URL
+      description: Overrides the configured go2rtc URL for this call
+      required: false
+      selector:
+        text:

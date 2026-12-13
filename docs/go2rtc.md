@@ -141,14 +141,36 @@ fail as well.
 
 ## Driving it from Home Assistant
 
-`/api/preload` **blocks** until go2rtc has a producer publishing, and that can
-take 15 seconds or more: the client has to get a session, complete the UDP
-handshake and wait for the doorbell's first frame. Home Assistant's
-`rest_command` gives up after 10 seconds by default, so a slow preload comes
-back as `Timeout when calling resource` even though the session starts fine a
-moment later.
+The integration can warm this stream for you - no automation, and no
+`rest_command`, required:
 
-Raise the timeout on the `rest_command`:
+1. Set the go2rtc URL in the Qubo entry's **Configure** dialog (for example
+   `http://127.0.0.1:1984`). Leave the stream name blank and it is
+   auto-discovered from go2rtc's `/api/streams`: the stream whose producer
+   command carries the doorbell's UUID wins, then a lone `qubo_client`
+   stream, then the name you typed. Your streams do not need to be called
+   `qubo_doorbell`.
+2. A ring or motion event over MQTT now preloads the stream in the background
+   (rate-limited, so a burst of events cannot restart the session over and
+   over), and the camera entity serves the local RTSP URL whenever go2rtc
+   knows the stream, falling back to a cloud URL otherwise.
+3. To warm on any *other* Home Assistant trigger - your own motion sensor,
+   presence, a schedule - call the service from an automation:
+
+```yaml
+action: qubo.preload_stream
+```
+
+`qubo.release_stream` ends the preload. Both accept optional `stream` and
+`go2rtc_url` fields.
+
+Why not just call `/api/preload` with a `rest_command`? Because it **blocks**
+until go2rtc has a producer publishing, and that can take 15 seconds or more:
+the client has to get a session, complete the UDP handshake and wait for the
+doorbell's first frame. Home Assistant's `rest_command` gives up after 10
+seconds by default, so a slow preload comes back as `Timeout when calling
+resource` even though the session starts fine a moment later. If you do drive
+it that way, raise its timeout:
 
 ```yaml
 url: "http://localhost:1984/api/preload?src=qubo_doorbell&video=h264"

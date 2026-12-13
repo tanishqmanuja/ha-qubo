@@ -23,10 +23,12 @@
   "options": {
     "step": {
       "init": {
-        "title": "Qubo login name",
-        "description": "The name shown for this integration under Account -> Logged In Devices in the Qubo app. Changing it signs in again under the new name.",
+        "title": "Qubo settings",
+        "description": "The name shown for this integration under Account -> Logged In Devices in the Qubo app. Changing it signs in again under the new name. Optionally set your go2rtc URL (for example http://127.0.0.1:1984) to serve the camera locally and warm the stream on ring/motion.",
         "data": {
-          "device_name": "Name shown in the Qubo app"
+          "device_name": "Name shown in the Qubo app",
+          "go2rtc_url": "Local go2rtc URL (optional)",
+          "go2rtc_stream": "go2rtc stream name (blank = auto-discover)"
         }
       }
     }

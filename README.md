@@ -207,6 +207,13 @@ logs once and carries on exactly as before. The raw event stream is reduced
 to ring/motion/snapshot signals by the pure classifier in `events.py` -
 snapshot URLs are downloaded but never logged.
 
+Optionally set a local **go2rtc URL** in the entry options and the integration
+warms its stream on ring/motion, serves the camera from go2rtc first, and
+exposes `qubo.preload_stream` / `qubo.release_stream` services so any Home
+Assistant automation (your own motion sensor, presence, a schedule) can warm
+it too. The go2rtc stream name is auto-discovered; see
+[docs/go2rtc.md](docs/go2rtc.md).
+
 ### Upgrading
 
 The requirement is pinned, so Home Assistant installs the right version on a fresh

@@ -7,12 +7,20 @@ import logging
 from homeassistant.components.camera import Camera, CameraEntityFeature
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from qubopy.devices import QuboCamera
 
 from . import QuboCoordinator, QuboRuntime, qubo_device_info
-from .const import DOMAIN, STREAM_QUALITY, UNIQUE_ID_PREFIX
+from .const import (
+    CONF_GO2RTC_STREAM,
+    CONF_GO2RTC_URL,
+    DOMAIN,
+    STREAM_QUALITY,
+    UNIQUE_ID_PREFIX,
+)
+from .go2rtc import async_local_stream_url_for_device
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -48,12 +56,27 @@ class QuboCameraEntity(CoordinatorEntity[QuboCoordinator], Camera):
         self._attr_device_info = qubo_device_info(device)
 
     async def async_stream_source(self) -> str | None:
-        """Mint a fresh cloud stream URL for the new viewer.
+        """Prefer the local go2rtc stream, falling back to a cloud URL.
 
-        qubopy's QuboCamera.start_stream() falls back to the login source device
-        id for userAppID, which the stream manager would reject now that this
-        integration signs in under its own device.
+        When a go2rtc URL is configured and that go2rtc knows the doorbell
+        stream, serve its local RTSP URL: go2rtc starts the P2P producer on
+        demand and fans it out to every viewer. Otherwise mint a fresh cloud
+        single-consumer URL exactly as before.
         """
+        go2rtc_url = str(self._runtime.configured_options.get(CONF_GO2RTC_URL) or "").strip()
+        if go2rtc_url:
+            configured_stream = str(
+                self._runtime.configured_options.get(CONF_GO2RTC_STREAM) or ""
+            ).strip()
+            local = await async_local_stream_url_for_device(
+                async_get_clientsession(self.hass),
+                go2rtc_url,
+                configured_stream,
+                device_uuid=self._device.device_id,
+            )
+            if local:
+                return local
+
         try:
             url = await self._device.client.get_live_stream_url(
                 unit_uuid=self._device.unit_id,
