@@ -386,10 +386,12 @@ async def _async_run_go2rtc_service(
         return
     for runtime in runtimes:
         if preload:
+            # Not forced: automations fire this on every motion edge, and a
+            # preload PUT restarts go2rtc's producer session. The helper's
+            # in-flight dedupe + cooldown make repeat calls no-ops while warm.
             await _async_preload_go2rtc(
                 hass,
                 runtime,
-                force=True,
                 base_url_override=base_override,
                 stream_override=stream_override,
             )
