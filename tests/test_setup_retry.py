@@ -45,6 +45,14 @@ class _FakeCoordinator:
         return cls
 
 
+class _FakeConfigFlow:
+    def __init_subclass__(cls, **kwargs):
+        pass
+
+    def async_show_form(self, **kwargs):
+        return kwargs
+
+
 def _make_stubs() -> dict[str, types.ModuleType]:
     stubs: dict[str, types.ModuleType] = {}
 
@@ -57,7 +65,13 @@ def _make_stubs() -> dict[str, types.ModuleType]:
 
     _mod("voluptuous", Schema=lambda x: x, Optional=lambda x, **kw: x, Required=lambda x, **kw: x)
     _mod("homeassistant", is_pkg=True)
-    _mod("homeassistant.config_entries", ConfigEntry=object)
+    _mod(
+        "homeassistant.config_entries",
+        ConfigEntry=object,
+        ConfigFlow=_FakeConfigFlow,
+        ConfigFlowResult=dict,
+        OptionsFlow=object,
+    )
     _mod(
         "homeassistant.const",
         CONF_EMAIL="email",
@@ -152,7 +166,55 @@ def test_setup_entry_retries_on_connection_auth_and_timeout_errors() -> None:
                     raise AssertionError(f"Expected ConfigEntryNotReady for {err!r}")
 
 
+def test_config_flow_maps_api_error_to_cannot_connect_and_empty_to_no_devices() -> None:
+    class _FakeAuth:
+        def __init__(self, session=None) -> None:
+            self.tokens = types.SimpleNamespace(
+                access_token="at", refresh_token="rt", user_uuid="u-1"
+            )
+
+        async def login_with_email(self, email, password, device_attribute=None) -> None:
+            pass
+
+    mobile = types.SimpleNamespace(info=types.SimpleNamespace(device_type="mobile"))
+    cases = (
+        (_FakeQuboCommandError("HTTP 503: Unavailable"), "cannot_connect"),
+        (asyncio.TimeoutError("timed out"), "cannot_connect"),
+        ([mobile], "no_devices"),
+    )
+    with _load_init():
+        spec = importlib.util.spec_from_file_location("qubo_pkg.config_flow", ROOT / "config_flow.py")
+        assert spec and spec.loader
+        cf = importlib.util.module_from_spec(spec)
+        cf.__package__ = "qubo_pkg"
+        sys.modules["qubo_pkg.config_flow"] = cf
+        spec.loader.exec_module(cf)
+
+        for outcome, expected in cases:
+            class _FakeClient:
+                def __init__(self, auth) -> None:
+                    self._outcome = outcome
+
+                async def get_all_devices(self):
+                    if isinstance(self._outcome, Exception):
+                        raise self._outcome
+                    return self._outcome
+
+                async def close(self) -> None:
+                    pass
+
+            flow = cf.QuboConfigFlow()
+            flow.hass = MagicMock()
+            with (
+                patch.object(cf, "QuboAuth", _FakeAuth),
+                patch.object(cf, "QuboClient", _FakeClient),
+            ):
+                res = asyncio.run(flow.async_step_user({"email": "a@b.c", "password": "pw"}))
+            assert res["errors"]["base"] == expected
+
+
 if __name__ == "__main__":
     test_setup_entry_retries_only_transient_command_errors()
     test_setup_entry_retries_on_connection_auth_and_timeout_errors()
-    print("OK: 2/2 passed")
+    test_config_flow_maps_api_error_to_cannot_connect_and_empty_to_no_devices()
+    print("OK: 3/3 passed")
