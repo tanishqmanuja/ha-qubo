@@ -25,7 +25,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from qubopy import QuboAuth, QuboClient, QuboMqttListener
 from qubopy.devices import QuboDevice
-from qubopy.exceptions import QuboAuthError, QuboConnectionError
+from qubopy.exceptions import QuboAuthError, QuboCommandError, QuboConnectionError
 
 from .api import QuboApi
 from .const import (
@@ -485,9 +485,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Qubo from a config entry."""
     try:
         runtime = await _async_build_runtime(hass, entry)
-    except (QuboAuthError, QuboConnectionError) as err:
+    except QuboCommandError as err:
+        # Qubo's cloud transiently returns HTTP 404 ERR_UNKNOWN_001 on
+        # discovery during startup; retry that, but let other API errors
+        # (e.g., permanent 400/405) fail setup instead of looping forever.
+        if "ERR_UNKNOWN_001" not in str(err):
+            raise
+        _LOGGER.error("Qubo API error during setup: %s", err)
+        raise ConfigEntryNotReady(f"Qubo API error during setup: {err}") from err
+    except (QuboAuthError, QuboConnectionError, asyncio.TimeoutError) as err:
         _LOGGER.error("Could not connect to the Qubo cloud: %s", err)
-        raise ConfigEntryNotReady from err
+        raise ConfigEntryNotReady(f"Could not connect to the Qubo cloud: {err}") from err
 
     try:
         await runtime.coordinator.async_config_entry_first_refresh()
