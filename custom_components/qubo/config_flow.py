@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -40,6 +41,10 @@ USER_SCHEMA = vol.Schema(
 )
 
 
+class _NoHardwareDevices(Exception):
+    """Raised when discovery succeeds with no hardware paired."""
+
+
 async def _async_probe(hass: Any, user_input: dict[str, Any]) -> dict[str, Any]:
     """Log in, list the account's hardware, and return entry data."""
     auth = QuboAuth(session=async_get_clientsession(hass))
@@ -56,7 +61,7 @@ async def _async_probe(hass: Any, user_input: dict[str, Any]) -> dict[str, Any]:
 
     hardware = [d for d in devices if d.info.device_type != "mobile"]
     if not hardware:
-        raise QuboCommandError("No Qubo hardware is paired with this account yet")
+        raise _NoHardwareDevices("No Qubo hardware is paired with this account yet")
 
     tokens = auth.tokens
     return {
@@ -83,9 +88,10 @@ class QuboConfigFlow(ConfigFlow, domain=DOMAIN):
                 data = await _async_probe(self.hass, user_input)
             except QuboAuthError:
                 errors["base"] = "invalid_auth"
-            except QuboConnectionError:
+            except (QuboConnectionError, QuboCommandError, asyncio.TimeoutError) as err:
+                _LOGGER.warning("Could not communicate with Qubo cloud: %s", err)
                 errors["base"] = "cannot_connect"
-            except QuboCommandError as err:
+            except _NoHardwareDevices as err:
                 _LOGGER.warning("Qubo account returned no hardware: %s", err)
                 errors["base"] = "no_devices"
             else:
